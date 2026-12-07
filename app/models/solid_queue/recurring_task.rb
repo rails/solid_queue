@@ -69,6 +69,14 @@ module SolidQueue
       parsed_schedule_with_time_zone.previous_time.utc
     end
 
+    def first_time_within(period)
+      if period.positive? && using_solid_queue_adapter? && SolidQueue.preserve_finished_jobs?
+        next_time_after([ last_enqueued_time, Time.current - period ].compact.max)
+      else
+        next_time
+      end
+    end
+
     def last_enqueued_time
       if recurring_executions.loaded?
         recurring_executions.map(&:run_at).max

@@ -6,9 +6,10 @@ module SolidQueue
 
     attr_reader :scheduled_tasks
 
-    def initialize(static_tasks, dynamic_tasks_enabled: false)
+    def initialize(static_tasks, dynamic_tasks_enabled: false, catch_up_period: 0)
       @static_tasks = Array(static_tasks).map { |task| RecurringTask.wrap(task) }.select(&:valid?)
       @dynamic_tasks_enabled = dynamic_tasks_enabled
+      @catch_up_period = catch_up_period
 
       @schedule_lock = Mutex.new
       @scheduled_tasks = Concurrent::Hash.new
@@ -30,7 +31,7 @@ module SolidQueue
       end
 
       schedule_lock.synchronize do
-        configured_tasks.each { |task| schedule_task(task) }
+        configured_tasks.each { |task| schedule_task(task, run_at: task.first_time_within(catch_up_period)) }
       end
     end
 
@@ -57,7 +58,7 @@ module SolidQueue
     end
 
     private
-      attr_reader :static_tasks, :schedule_lock
+      attr_reader :static_tasks, :schedule_lock, :catch_up_period
 
       def static_task_keys
         static_tasks.map(&:key)
