@@ -57,6 +57,12 @@ module SolidQueue
         wake_up
       end
 
+      # Jobs still running when the shutdown times out keep their claims: releasing
+      # them would let another worker run them while this run goes on
+      def deregister
+        wrap_in_app_executor { process&.deregister(keep_claimed: pool.running_execution_ids) }
+      end
+
       def shutdown
         pool.shutdown
         pool.wait_for_termination(SolidQueue.shutdown_timeout)

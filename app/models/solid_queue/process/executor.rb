@@ -19,7 +19,7 @@ module SolidQueue
 
       def release_all_claimed_executions
         if claims_executions?
-          claimed_executions.release_all
+          claimed_executions.where.not(id: Array(@claims_to_keep)).release_all
         end
       end
 
