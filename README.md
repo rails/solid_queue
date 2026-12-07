@@ -298,16 +298,18 @@ It is recommended to set this value less than or equal to the queue database's c
 
 ### Optional scheduler configuration
 
-Optionally, you can configure the scheduler process under the `scheduler` section in your `config/queue.yml` if you'd like to [schedule recurring tasks dynamically](#scheduling-and-unscheduling-recurring-tasks-dynamically).
+Optionally, you can configure the scheduler process under the `scheduler` section in your `config/queue.yml` if you'd like to [schedule recurring tasks dynamically](#scheduling-and-unscheduling-recurring-tasks-dynamically) or to catch up missed runs.
 
 ```yaml
 scheduler:
   dynamic_tasks_enabled: true
   polling_interval: 5
+  catch_up_period: 300
 ```
 
 - `dynamic_tasks_enabled`: whether the scheduler should poll for [dynamically scheduled recurring tasks](#scheduling-and-unscheduling-recurring-tasks-dynamically). This is `false` by default. When enabled, the scheduler will poll the database at the given `polling_interval` to pick up tasks scheduled via `SolidQueue.schedule_recurring_task`.
 - `polling_interval`: how frequently (in seconds) the scheduler checks for dynamic task changes. Defaults to `5`.
+- `catch_up_period`: how far back (in seconds) the scheduler looks, when it starts, for recurring task runs that came due while no scheduler was running, such as during a deploy, and enqueues them. Defaults to `0`, which skips them; see [Recurring tasks](#recurring-tasks) for how it works and its limits.
 
 ### Queue order and priorities
 
@@ -928,6 +930,8 @@ end
 It's possible to run multiple schedulers with the same `recurring_tasks` configuration, for example, if you have multiple servers for redundancy, and you run the `scheduler` in more than one of them. To avoid enqueuing duplicate tasks at the same time, an entry in a new `solid_queue_recurring_executions` table is created in the same transaction as the job is enqueued. This table has a unique index on `task_key` and `run_at`, ensuring only one entry per task per time will be created. This only works if you have `preserve_finished_jobs` set to `true` (the default), and the guarantee applies as long as you keep the jobs around.
 
 **Note**: a single recurring schedule is supported, so you can have multiple schedulers using the same schedule, but not multiple schedulers using different configurations.
+
+A run that comes due while no scheduler is running, for example in the seconds a deploy takes to restart it, is skipped: a scheduler only schedules runs from the moment it starts. To enqueue those runs when the scheduler comes back, set [`catch_up_period`](#optional-scheduler-configuration). Each task then starts from its earliest fire time in that period after its last recorded run. This relies on the `solid_queue_recurring_executions` records above, so it applies only to jobs that use Solid Queue, with `preserve_finished_jobs` set to `true`, and the period should stay well under `clear_finished_jobs_after`. A task that is new in a deploy, or whose schedule changed, is caught up too: added at 10:02 as `every hour` with a period of 300, it runs once at boot for 10:00.
 
 When a scheduler starts, it removes any static recurring tasks that are no longer in its configuration. If you remove all of them, though, no scheduler starts, so the old tasks stay in the `solid_queue_recurring_tasks` table, and in Mission Control, even though nothing runs them. You can delete them from a console with `SolidQueue::RecurringTask.static.delete_all`.
 

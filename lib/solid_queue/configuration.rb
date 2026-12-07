@@ -35,7 +35,8 @@ module SolidQueue
 
     SCHEDULER_DEFAULTS = {
       polling_interval: 5,
-      dynamic_tasks_enabled: false
+      dynamic_tasks_enabled: false,
+      catch_up_period: 0
     }
 
     DEFAULT_CONFIG_FILE_PATH = "config/queue.yml"

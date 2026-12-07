@@ -218,4 +218,85 @@ class SchedulerTest < ActiveSupport::TestCase
   ensure
     recurring_schedule&.unschedule_tasks
   end
+
+  class AsyncAdapterJob < ApplicationJob
+    self.queue_adapter = :async
+
+    def perform
+    end
+  end
+
+  test "catches up every run missed within the catch-up period" do
+    scheduler = nil
+    travel_to Time.zone.local(2026, 8, 25, 10, 2, 30) do
+      recurring_tasks = { every_minute_task: { class: "AddToBufferJob", schedule: "every minute" } }
+      scheduler = SolidQueue::Scheduler.new(recurring_tasks: recurring_tasks, catch_up_period: 180).tap(&:start)
+
+      wait_for(timeout: 5.seconds) { SolidQueue::RecurringExecution.count == 3 }
+
+      skip_active_record_query_cache do
+        run_times = [ 0, 1, 2 ].map { |minute| Time.zone.local(2026, 8, 25, 10, minute) }
+        assert_equal run_times, SolidQueue::RecurringExecution.order(:run_at).pluck(:run_at)
+      end
+    end
+  ensure
+    scheduler&.stop
+  end
+
+  test "does not catch up a run that was already enqueued" do
+    recurring_schedules = []
+    travel_to Time.zone.local(2026, 8, 25, 10, 2) do
+      recurring_schedules << hourly_schedule(catch_up_period: 5.minutes).tap(&:schedule_tasks)
+      wait_for { SolidQueue::RecurringExecution.any? }
+      recurring_schedules.first.unschedule_tasks
+
+      recurring_schedules << hourly_schedule(catch_up_period: 5.minutes).tap(&:schedule_tasks)
+
+      assert_in_delta 58.minutes, recurring_schedules.last.scheduled_tasks.values.first.initial_delay, 1
+      skip_active_record_query_cache { assert_equal 1, SolidQueue::Job.count }
+    end
+  ensure
+    recurring_schedules.each(&:unschedule_tasks)
+  end
+
+  test "catches up a run due the moment the scheduler starts" do
+    assert_first_run_delay 0, at: Time.zone.local(2026, 8, 25, 10), catch_up_period: 5.minutes
+  end
+
+  test "does not catch up a run older than the catch-up period" do
+    assert_first_run_delay 50.minutes, at: Time.zone.local(2026, 8, 25, 10, 10), catch_up_period: 5.minutes
+  end
+
+  test "does not catch up a missed run without a catch-up period" do
+    assert_first_run_delay 58.minutes, at: Time.zone.local(2026, 8, 25, 10, 2)
+  end
+
+  test "does not catch up a task whose job uses another adapter" do
+    assert_first_run_delay 58.minutes, at: Time.zone.local(2026, 8, 25, 10, 2), catch_up_period: 5.minutes, job_class: AsyncAdapterJob
+  end
+
+  test "does not catch up when finished jobs are not preserved" do
+    previous, SolidQueue.preserve_finished_jobs = SolidQueue.preserve_finished_jobs, false
+
+    assert_first_run_delay 58.minutes, at: Time.zone.local(2026, 8, 25, 10, 2), catch_up_period: 5.minutes
+  ensure
+    SolidQueue.preserve_finished_jobs = previous
+  end
+
+  private
+    def hourly_schedule(job_class: AddToBufferJob, **options)
+      tasks = { hourly_task: { class: job_class.name, schedule: "every hour" } }
+      SolidQueue::Scheduler::RecurringSchedule.new(tasks, **options)
+    end
+
+    def assert_first_run_delay(delay, at:, **options)
+      recurring_schedule = nil
+      travel_to at do
+        recurring_schedule = hourly_schedule(**options).tap(&:schedule_tasks)
+
+        assert_in_delta delay, recurring_schedule.scheduled_tasks.values.first.initial_delay, 1
+      end
+    ensure
+      recurring_schedule&.unschedule_tasks
+    end
 end

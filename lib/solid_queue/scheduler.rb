@@ -17,7 +17,7 @@ module SolidQueue
       options = options.dup.with_defaults(SolidQueue::Configuration::SCHEDULER_DEFAULTS)
       @dynamic_tasks_enabled = options[:dynamic_tasks_enabled]
       @polling_interval = options[:polling_interval]
-      @recurring_schedule = RecurringSchedule.new(recurring_tasks, dynamic_tasks_enabled: @dynamic_tasks_enabled)
+      @recurring_schedule = RecurringSchedule.new(recurring_tasks, dynamic_tasks_enabled: @dynamic_tasks_enabled, catch_up_period: options[:catch_up_period])
 
       super(**options)
     end
