@@ -103,7 +103,7 @@ module SolidQueue
       end
 
       def perform_execution(execution)
-        wrap_in_app_executor { execution.perform }
+        track_running(execution) { wrap_in_app_executor { execution.perform } }
       rescue Async::Stop => error
         handle_thread_error(error)
         register_fatal_error(error)

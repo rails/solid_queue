@@ -2,6 +2,8 @@ require "test_helper"
 
 class FiberPoolTest < Minitest::Test
   Execution = Struct.new(:started, :results, :pause) do
+    def id = object_id
+
     def perform
       started << true if started
       sleep(pause) if pause
@@ -10,6 +12,8 @@ class FiberPoolTest < Minitest::Test
   end
 
   CancelledExecution = Struct.new(:started) do
+    def id = object_id
+
     def perform
       started << true if started
       raise Async::Stop.new

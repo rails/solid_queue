@@ -19,6 +19,7 @@ module SolidQueue
       @on_idle = on_idle
       @on_unrecoverable_error = on_unrecoverable_error
       @available_capacity = size
+      @running_execution_ids = Set.new
       @mutex = Mutex.new
     end
 
@@ -45,6 +46,11 @@ module SolidQueue
       available_capacity.positive?
     end
 
+    # Ids of the claimed executions whose jobs are running right now
+    def running_execution_ids
+      mutex.synchronize { @running_execution_ids.to_a }
+    end
+
     private
       attr_reader :mutex, :on_idle, :on_unrecoverable_error
 
@@ -53,12 +59,19 @@ module SolidQueue
       end
 
       def perform_execution(execution)
-        wrap_in_app_executor { execution.perform }
+        track_running(execution) { wrap_in_app_executor { execution.perform } }
       rescue Exception => error
         handle_unrecoverable_error(error)
         handle_thread_error(error)
       ensure
         restore_capacity
+      end
+
+      def track_running(execution)
+        mutex.synchronize { @running_execution_ids << execution.id }
+        yield
+      ensure
+        mutex.synchronize { @running_execution_ids.delete(execution.id) }
       end
 
       def handle_unrecoverable_error(error)

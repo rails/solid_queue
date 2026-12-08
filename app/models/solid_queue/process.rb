@@ -31,8 +31,9 @@ class SolidQueue::Process < SolidQueue::Record
     raise
   end
 
-  def deregister(pruned: false)
+  def deregister(pruned: false, keep_claimed: [])
     SolidQueue.instrument :deregister_process, process: self, pruned: pruned do |payload|
+      @claims_to_keep = keep_claimed
       destroy!
 
       unless supervised? || pruned

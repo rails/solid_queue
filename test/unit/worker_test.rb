@@ -42,6 +42,39 @@ class WorkerTest < ActiveSupport::TestCase
       end
     end
 
+    test "worker keeps the claims of jobs still running when finishing another job fails in #{mode[:name]} mode" do
+      previous_on_thread_error, SolidQueue.on_thread_error = SolidQueue.on_thread_error, ->(*) { }
+      previous_shutdown_timeout, SolidQueue.shutdown_timeout = SolidQueue.shutdown_timeout, 0.3.seconds
+
+      SolidQueue::ClaimedExecution.any_instance.stubs(:finished).raises(ActiveRecord::StatementInvalid.new("transient DB glitch"))
+
+      with_worker_execution_support(mode[:options]) do
+        worker = SolidQueue::Worker.new(queues: "background", polling_interval: 0.2, **mode[:options])
+        worker.start
+
+        long_job = StoreResultJob.perform_later("long", pause: 2.seconds)
+        wait_for(timeout: 3.seconds) { JobResult.where(value: "long", status: "started").exists? }
+
+        quick_job = AddToBufferJob.perform_later "hey!"
+
+        wait_for_registered_processes(0, timeout: 3.seconds)
+        assert_no_registered_processes
+
+        # The job whose finalization failed goes back to its queue, but the long job
+        # is still running here, so another worker must not be able to claim it
+        assert SolidQueue::Job.find_by!(active_job_id: quick_job.job_id).ready?
+        long_execution = SolidQueue::ClaimedExecution.joins(:job).find_by!(solid_queue_jobs: { active_job_id: long_job.job_id })
+        assert_equal [ long_execution.id ], SolidQueue::ClaimedExecution.pluck(:id)
+
+        wait_for(timeout: 4.seconds) { JobResult.where(value: "long", status: "completed").exists? }
+      ensure
+        worker&.stop
+      end
+    ensure
+      SolidQueue.shutdown_timeout = previous_shutdown_timeout
+      SolidQueue.on_thread_error = previous_on_thread_error
+    end
+
     test "claim and process more enqueued jobs than the pool size allows to process at once in #{mode[:name]} mode" do
       5.times do
         StoreResultJob.perform_later(:paused, pause: 0.1.second)

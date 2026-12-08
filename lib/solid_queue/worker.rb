@@ -53,8 +53,19 @@ module SolidQueue
         # Signal the poller to shut down without joining from the pool thread.
         # Runnable#stop joins when unsupervised, which would deadlock once
         # shutdown waits for this pool thread to finish.
+        @termination_requested = true
         @stopped = true
         wake_up
+      end
+
+      # A worker that stops itself after an unrecoverable error, running in a
+      # process that goes on (async mode), keeps the claims of jobs its pool is
+      # still running: the supervisor replaces it in the same process, and the
+      # replacement would run them again while these runs go on. Any other stop
+      # ends with the process, so every claim is released as before.
+      def deregister
+        keep = @termination_requested && running_async? ? pool.running_execution_ids : []
+        wrap_in_app_executor { process&.deregister(keep_claimed: keep) }
       end
 
       def shutdown
