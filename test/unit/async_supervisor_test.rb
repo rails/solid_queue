@@ -88,6 +88,23 @@ class AsyncSupervisorTest < ActiveSupport::TestCase
     end
   end
 
+  test "stopping a non-standalone supervisor waits for running jobs before deregistering" do
+    active_job = StoreResultJob.perform_later(:stop, pause: 1.second)
+    job = SolidQueue::Job.find_by!(active_job_id: active_job.job_id)
+
+    supervisor = run_supervisor_as_thread(workers: [ { queues: "background", polling_interval: 0.1 } ], dispatchers: [])
+    wait_while_with_timeout(5.seconds) { skip_active_record_query_cache { job.reload.claimed_execution.nil? } }
+
+    supervisor.stop
+
+    skip_active_record_query_cache do
+      assert_equal 1, JobResult.where(value: :stop, status: "completed").count
+      assert job.reload.finished?
+      assert_nil job.ready_execution
+    end
+    assert_no_registered_processes
+  end
+
   test "warns on boot when the thread pool is larger than the database connection pool" do
     log = StringIO.new
     with_solid_queue_logger(ActiveSupport::Logger.new(log)) do

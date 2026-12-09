@@ -2,7 +2,7 @@
 
 module SolidQueue
   class AsyncSupervisor < Supervisor
-    after_shutdown :terminate_gracefully, unless: :standalone?
+    before_shutdown :terminate_gracefully, unless: :standalone?
 
     def stop
       super
