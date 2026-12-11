@@ -12,7 +12,10 @@ module SolidQueue
     class << self
       def unblock(limit)
         SolidQueue.instrument(:release_many_blocked, limit: limit) do |payload|
-          expired.order(:concurrency_key).distinct.limit(limit).pluck(:concurrency_key).then do |concurrency_keys|
+          # Skip keys whose semaphore is full: they can't be released yet, and taking the batch's slots would
+          # starve every key that sorts after them.
+          expired.where.not(concurrency_key: Semaphore.where(value: ..0).select(:key))
+            .order(:concurrency_key).distinct.limit(limit).pluck(:concurrency_key).then do |concurrency_keys|
             payload[:size] = release_many releasable(concurrency_keys)
           end
         end
