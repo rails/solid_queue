@@ -5,10 +5,6 @@ require "bundler/setup"
 APP_RAKEFILE = File.expand_path("test/dummy/Rakefile", __dir__)
 load "rails/tasks/engine.rake"
 
-if Rails::VERSION::MAJOR < 8
-  load "rails/tasks/statistics.rake"
-end
-
 require "bundler/gem_tasks"
 require "rake/tasklib"
 
