@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "active_job/base"
+
 module SolidQueue
   class ClaimedExecution < Execution
     belongs_to :process
@@ -115,9 +117,14 @@ module SolidQueue
       end
 
       def execute
-        raise Job::ClassMissingError.for(job) if job.job_class.nil?
+        # Resolve the class inside Active Job's execute callbacks, where the app's
+        # reloader runs, so a job class added after the worker booted can be loaded
+        # in development. The reloader doesn't run again for the nested execute.
+        ActiveJob::Callbacks.run_callbacks(:execute) do
+          raise Job::ClassMissingError.for(job) if job.job_class.nil?
 
-        ActiveJob::Base.execute(job.arguments.merge("provider_job_id" => job.id))
+          ActiveJob::Base.execute(job.arguments.merge("provider_job_id" => job.id))
+        end
         Result.new(true, nil)
       rescue Exception => e
         Result.new(false, e)
