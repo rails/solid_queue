@@ -53,8 +53,18 @@ module ActiveJob
         when String, Symbol
           option.to_s
         when Proc
-          instance_exec(*arguments, &option)
+          if keyword_arguments?(arguments.last)
+            instance_exec(*arguments[0...-1], **arguments.last, &option)
+          else
+            instance_exec(*arguments, &option)
+          end
         end
+      end
+
+      # Rails 8.2 keeps a job's keyword arguments in a Hash subclass. Earlier versions
+      # flag the hash instead, so that Ruby passes it as keywords when it's splatted.
+      def keyword_arguments?(argument)
+        defined?(ActiveJob::Arguments::KeywordArguments) && argument.is_a?(ActiveJob::Arguments::KeywordArguments)
       end
   end
 end

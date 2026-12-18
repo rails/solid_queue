@@ -34,6 +34,20 @@ class SolidQueue::JobTest < ActiveSupport::TestCase
     limits_concurrency key: ->(job_result, **) { job_result }, group: "DiscardingGroup", on_conflict: :discard
   end
 
+  class KeywordKeyJob < ApplicationJob
+    limits_concurrency key: ->(job_result, scope: nil) { [ job_result.id, scope ].compact.join("-") }
+
+    def perform(job_result, scope: nil)
+    end
+  end
+
+  class PositionalKeyJob < ApplicationJob
+    limits_concurrency key: ->(job_result, options = {}) { [ job_result.id, options[:scope] ].compact.join("-") }
+
+    def perform(job_result, options = {}, **)
+    end
+  end
+
   setup do
     @result = JobResult.create!(queue_name: "default")
     @discarded_concurrent_error = SolidQueue::Job::EnqueueError.new(
@@ -133,6 +147,25 @@ class SolidQueue::JobTest < ActiveSupport::TestCase
     job = SolidQueue::Job.last
     assert_equal active_job.concurrency_limit, job.concurrency_limit
     assert_equal active_job.concurrency_key, job.concurrency_key
+  end
+
+  test "pass the job's keyword arguments to the concurrency key as keywords" do
+    assert_equal "SolidQueue::JobTest::KeywordKeyJob/#{@result.id}", KeywordKeyJob.new(@result).concurrency_key
+
+    active_job = KeywordKeyJob.new(@result, scope: "a")
+    assert_equal "SolidQueue::JobTest::KeywordKeyJob/#{@result.id}-a", active_job.concurrency_key
+  end
+
+  test "pass positional hashes to the concurrency key as positional arguments" do
+    active_job = PositionalKeyJob.new(@result, { scope: "a" })
+    assert_equal "SolidQueue::JobTest::PositionalKeyJob/#{@result.id}-a", active_job.concurrency_key
+
+    assert_raises(ArgumentError) { KeywordKeyJob.new(@result, { scope: "a" }).concurrency_key }
+  end
+
+  test "pass keyword arguments as a trailing hash to concurrency keys that don't take keywords" do
+    active_job = PositionalKeyJob.new(@result, scope: "a")
+    assert_equal "SolidQueue::JobTest::PositionalKeyJob/#{@result.id}-a", active_job.concurrency_key
   end
 
   test "block jobs when concurrency limits are reached" do
