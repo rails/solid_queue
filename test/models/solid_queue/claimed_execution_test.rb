@@ -1,4 +1,5 @@
 require "test_helper"
+require "active_job/base"
 
 class SolidQueue::ClaimedExecutionTest < ActiveSupport::TestCase
   setup do
@@ -167,6 +168,24 @@ class SolidQueue::ClaimedExecutionTest < ActiveSupport::TestCase
     assert job.reload.failed?
   end
 
+  test "perform resolves the job class inside the execute callbacks, where the reloader can load it" do
+    job = SolidQueue::Job.create!(
+      queue_name: "background",
+      class_name: "JobAddedAfterBootJob",
+      active_job_id: SecureRandom.uuid,
+      arguments: { "job_class" => "JobAddedAfterBootJob", "job_id" => SecureRandom.uuid, "arguments" => [] }
+    )
+    claimed_execution = claim_job(job)
+
+    # In development, a job class generated after the worker booted is only
+    # loaded once the reloader runs, in Active Job's execute callbacks
+    with_class_defined_on_execute(:JobAddedAfterBootJob) do
+      claimed_execution.perform
+    end
+
+    assert job.reload.finished?
+  end
+
   test "dispatch job with missing class and concurrency key skips concurrency controls" do
     job = create_job_with_missing_class(concurrency_key: "test_key")
 
@@ -213,6 +232,19 @@ class SolidQueue::ClaimedExecutionTest < ActiveSupport::TestCase
         concurrency_key: concurrency_key,
         scheduled_at: Time.current
       )
+    end
+
+    def with_class_defined_on_execute(name)
+      define_class = ->(_, inner) do
+        Object.const_set(name, Class.new(ApplicationJob) { def perform; end }) unless Object.const_defined?(name)
+        inner.call
+      end
+      ActiveJob::Callbacks.singleton_class.set_callback(:execute, :around, define_class)
+
+      yield
+    ensure
+      ActiveJob::Callbacks.singleton_class.skip_callback(:execute, :around, define_class) if define_class
+      Object.send(:remove_const, name) if Object.const_defined?(name)
     end
 
     def claim_job(job, process: @process)
