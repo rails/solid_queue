@@ -41,6 +41,17 @@ class SolidQueue::ReadyExecutionTest < ActiveSupport::TestCase
     end
   end
 
+  test "claim does not instantiate ready executions" do
+    instantiated = []
+    callback = ->(*, payload) { instantiated << payload[:class_name] }
+
+    ActiveSupport::Notifications.subscribed(callback, "instantiation.active_record") do
+      assert_equal 2, SolidQueue::ReadyExecution.claim("backend", 2, 42).size
+    end
+
+    assert_not_includes instantiated, "SolidQueue::ReadyExecution"
+  end
+
   test "claim jobs using a list of queues" do
     AddToBufferJob.perform_later("hey")
 
