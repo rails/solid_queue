@@ -8,7 +8,7 @@ module SolidQueue
 
     self.abstract_class = true
 
-    scope :ordered, -> { order(priority: :asc, job_id: :asc) }
+    scope :ordered, -> { order(:priority, :job_id) }
 
     belongs_to :job
 
