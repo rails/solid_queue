@@ -9,7 +9,7 @@ module Puma
 end
 
 Puma::Plugin.create do
-  attr_reader :puma_pid, :solid_queue_pid, :log_writer, :solid_queue_supervisor
+  attr_reader :puma_pid, :solid_queue_pid, :log_writer, :solid_queue_supervisor, :supervisor_ready
 
   def start(launcher)
     @log_writer = launcher.log_writer
@@ -29,33 +29,11 @@ Puma::Plugin.create do
       end
 
       if Gem::Version.new(Puma::Const::VERSION) < Gem::Version.new("7")
-        launcher.events.on_booted do
-          @solid_queue_pid = fork do
-            Thread.new { monitor_puma }
-            SolidQueue::Supervisor.start(mode: :fork)
-
-            # Same as Processes::Supervised#create_fork: skip at-exit
-            # finalization, which can deadlock on database handles when a
-            # thread was killed while inside a query
-            exit!(0)
-          end
-        end
-
+        launcher.events.on_booted { start_solid_queue_fork }
         launcher.events.on_stopped { stop_solid_queue_fork }
         launcher.events.on_restart { stop_solid_queue_fork }
       else
-        launcher.events.after_booted do
-          @solid_queue_pid = fork do
-            Thread.new { monitor_puma }
-            start_solid_queue(mode: :fork)
-
-            # Same as Processes::Supervised#create_fork: skip at-exit
-            # finalization, which can deadlock on database handles when a
-            # thread was killed while inside a query
-            exit!(0)
-          end
-        end
-
+        launcher.events.after_booted { start_solid_queue_fork }
         launcher.events.after_stopped { stop_solid_queue_fork }
         launcher.events.before_restart { stop_solid_queue_fork }
       end
@@ -91,8 +69,34 @@ Puma::Plugin.create do
       @solid_queue_supervisor = SolidQueue::Supervisor.start(**options)
     end
 
+    def start_solid_queue_fork
+      @supervisor_ready, ready = IO.pipe
+
+      pid = fork do
+        Thread.new { monitor_puma }
+
+        # Runs after the supervisor's own callbacks, which register its signal handlers
+        SolidQueue::Supervisor.before_boot { ready.close }
+        start_solid_queue(mode: :fork)
+
+        # Same as Processes::Supervised#create_fork: skip at-exit
+        # finalization, which can deadlock on database handles when a
+        # thread was killed while inside a query
+        exit!(0)
+      end
+
+      # Puma can stop in a signal handler at any point here, so set the pid last:
+      # with our end of the pipe still open, waiting for the fork would never end
+      ready.close
+      @solid_queue_pid = pid
+    end
+
     def stop_solid_queue_fork
       return unless solid_queue_pid
+
+      # The fork starts out with Puma's signal handlers and would miss INT, so
+      # wait for the supervisor to register its own, or for the fork to exit
+      supervisor_ready.wait_readable
 
       Process.waitpid(solid_queue_pid, Process::WNOHANG)
       log "Stopping Solid Queue..."
